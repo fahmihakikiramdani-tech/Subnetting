@@ -137,6 +137,30 @@
 
   /* Splitter */
   .splitter-panel{ padding:18px 20px 22px; }
+
+  /* Step-by-step panel */
+  .steps-panel{ padding:8px 20px 22px; margin-bottom:22px; }
+  .step-block{ padding:16px 0; border-bottom:1px solid var(--line); }
+  .step-block:last-child{ border-bottom:none; }
+  .step-title{
+    display:flex; align-items:center; gap:10px; font-family:'Space Grotesk',sans-serif;
+    font-size:14px; font-weight:600; color:var(--ink); margin-bottom:10px;
+  }
+  .step-num{
+    width:22px; height:22px; flex:none; background:var(--net); color:#1a0e04;
+    font-size:11px; font-weight:700; display:flex; align-items:center; justify-content:center;
+  }
+  .step-desc{ font-size:12px; color:var(--muted); margin:0 0 10px 32px; line-height:1.6; }
+  .step-work{
+    margin-left:32px; background:var(--bg-deep); border:1px solid var(--line);
+    padding:12px 14px; font-size:12.5px; line-height:1.9; overflow-x:auto; white-space:pre;
+  }
+  .step-work .lbl{ color:var(--muted-2); display:inline-block; width:78px; }
+  .step-work .bin{ letter-spacing:.03em; }
+  .step-work .op-net{ color:var(--net); }
+  .step-work .op-host{ color:var(--host); }
+  .step-work .divider{ color:var(--muted-2); }
+  .step-result{ margin:8px 0 0 32px; font-size:13px; color:var(--host); font-weight:700; }
   .split-controls{ display:flex; gap:16px; align-items:flex-end; margin:14px 0 18px; flex-wrap:wrap; }
   .split-controls > div{ flex:1; min-width:160px; }
   button{
@@ -337,7 +361,12 @@ async function isValidCode(input){
 }
 
 function checkAuth(){
-  // Selalu tampilkan layar kunci — tidak ada sesi tersimpan.
+  // Jika sudah pernah login sukses sebelumnya, langsung buka tanpa minta kode lagi.
+  if(localStorage.getItem(AUTH_KEY) === 'unlocked'){
+    document.getElementById('lockScreen').classList.add('hidden');
+    document.getElementById('appContent').classList.remove('hidden');
+    return true;
+  }
   document.getElementById('lockScreen').classList.remove('hidden');
   document.getElementById('appContent').classList.add('hidden');
   return false;
@@ -360,6 +389,7 @@ async function tryUnlock(){
   btn.disabled = false; btn.textContent = 'Buka Akses';
 
   if(valid){
+    localStorage.setItem(AUTH_KEY, 'unlocked');
     document.getElementById('lockScreen').classList.add('hidden');
     document.getElementById('appContent').classList.remove('hidden');
     input.classList.remove('error');
@@ -378,7 +408,6 @@ document.getElementById('lockInput').addEventListener('keydown', (e)=>{
 });
 
 checkAuth();
-localStorage.removeItem(AUTH_KEY); // bersihkan sesi lama dari versi sebelumnya
 document.getElementById('lockInput').focus();
 
 // ---------- Helpers ----------
@@ -534,11 +563,59 @@ function compute(){
     </div>
   `).join('');
 
-  // simpan hasil terakhir untuk fitur unduh ringkasan
+  // ---- bangun langkah perhitungan detail ----
+  const ipBinDotted = intToBin32(ipInt).match(/.{1,8}/g).join('.');
+  const maskBinDotted = intToBin32(mask).match(/.{1,8}/g).join('.');
+  const networkBinDotted = intToBin32(network).match(/.{1,8}/g).join('.');
+  const wildcardBinDotted = intToBin32(wildcard).match(/.{1,8}/g).join('.');
+  const broadcastBinDotted = intToBin32(broadcast).match(/.{1,8}/g).join('.');
+
+  const steps = [
+    {
+      title: 'Ubah CIDR menjadi Subnet Mask',
+      desc: `/${cidr} artinya ${cidr} bit pertama diset 1 (network), sisanya ${32-cidr} bit diset 0 (host).`,
+      work: `<span class="lbl">/${cidr}</span> → <span class="bin op-net">${maskBinDotted}</span>\n<span class="lbl">Desimal</span> → ${intToIp(mask)}`
+    },
+    {
+      title: 'Hitung Network Address (IP AND Subnet Mask)',
+      desc: 'Setiap bit IP di-AND-kan dengan bit subnet mask yang sejajar.',
+      work: `<span class="lbl">IP</span>     <span class="bin">${ipBinDotted}</span>\n<span class="lbl">Mask</span>   <span class="bin op-net">${maskBinDotted}</span>  <span class="divider">(AND)</span>\n<span class="divider">${'-'.repeat(35)}</span>\n<span class="lbl">Network</span><span class="bin op-net">${networkBinDotted}</span>`,
+      result: `Network Address = ${intToIp(network)}`
+    },
+    {
+      title: 'Hitung Wildcard Mask (kebalikan Subnet Mask)',
+      desc: 'Setiap bit 1 pada subnet mask dibalik jadi 0, dan sebaliknya (NOT mask).',
+      work: `<span class="lbl">Mask</span>     <span class="bin">${maskBinDotted}</span>\n<span class="lbl">Wildcard</span> <span class="bin op-host">${wildcardBinDotted}</span>  <span class="divider">(NOT)</span>`,
+      result: `Wildcard Mask = ${intToIp(wildcard)}`
+    },
+    {
+      title: 'Hitung Broadcast Address (Network OR Wildcard)',
+      desc: 'Bit network digabung (OR) dengan wildcard supaya semua bit host jadi 1.',
+      work: `<span class="lbl">Network</span> <span class="bin op-net">${networkBinDotted}</span>\n<span class="lbl">Wildcard</span><span class="bin op-host">${wildcardBinDotted}</span>  <span class="divider">(OR)</span>\n<span class="divider">${'-'.repeat(35)}</span>\n<span class="lbl">Broadcast</span><span class="bin">${broadcastBinDotted}</span>`,
+      result: `Broadcast Address = ${intToIp(broadcast)}`
+    },
+    {
+      title: 'Tentukan Rentang Host yang Bisa Dipakai',
+      desc: cidr >= 31
+        ? 'Untuk /31 dan /32 tidak ada host biasa — seluruh alamat dianggap valid (point-to-point / host tunggal).'
+        : 'Host pertama = Network Address + 1. Host terakhir = Broadcast Address − 1.',
+      work: `<span class="lbl">Host pertama</span> ${intToIp(network)} + 1 = ${intToIp(firstHost)}\n<span class="lbl">Host terakhir</span> ${intToIp(broadcast)} − 1 = ${intToIp(lastHost)}`,
+      result: `Rentang Host = ${intToIp(firstHost)} – ${intToIp(lastHost)}`
+    },
+    {
+      title: 'Hitung Jumlah Total & Host Terpakai',
+      desc: 'Total alamat dihitung dari sisa bit host (2 pangkat jumlah bit host). Host terpakai dikurangi 2 untuk network & broadcast.',
+      work: `<span class="lbl">Total</span> 2^(32−${cidr}) = 2^${32-cidr} = ${totalHosts.toLocaleString('id-ID')}\n<span class="lbl">Terpakai</span> ${totalHosts.toLocaleString('id-ID')} − 2 = ${Math.max(usableHosts,0).toLocaleString('id-ID')}`,
+      result: `Total Alamat = ${totalHosts.toLocaleString('id-ID')}  |  Host Terpakai = ${Math.max(usableHosts,0).toLocaleString('id-ID')}`
+    }
+  ];
+
+  // ---- langkah perhitungan detail (hanya dipakai untuk gambar unduhan, tidak ditampilkan di web) ----
   lastCalc = {
     ip: state.ip, cidr: cidr,
-    inputIpBin: intToBin32(ipInt).match(/.{1,8}/g).join('.'),
-    results: results
+    inputIpBin: ipBinDotted,
+    results: results,
+    steps: steps
   };
 }
 
@@ -587,20 +664,56 @@ document.getElementById('splitBtn').addEventListener('click', ()=>{
 });
 
 // ---------- Unduh ringkasan sebagai gambar (PNG) ----------
+function stripTags(html){
+  return html.replace(/<[^>]+>/g, '');
+}
+function wrapText(ctx, text, maxWidth){
+  const words = text.split(' ');
+  let lines = [], current = '';
+  for(const w of words){
+    const test = current ? current + ' ' + w : w;
+    if(ctx.measureText(test).width > maxWidth && current){
+      lines.push(current); current = w;
+    } else { current = test; }
+  }
+  if(current) lines.push(current);
+  return lines;
+}
+
 async function downloadSummary(){
   if(!lastCalc){ return; }
   if(document.fonts && document.fonts.ready){ await document.fonts.ready; }
 
   const rows = lastCalc.results;
+  const steps = lastCalc.steps;
   const padX = 40;
   const rowH = 46;
   const headerH = 190;
-  const footerH = 60;
+  const sectionGap = 54;
   const width = 760;
-  const height = headerH + rows.length*rowH + footerH;
+  const descWidth = width - padX*2 - 32;
+
+  // measuring context (font metrics tidak tergantung ukuran kanvas)
+  const measCanvas = document.createElement('canvas');
+  const measCtx = measCanvas.getContext('2d');
+
+  // layout pass untuk step-by-step
+  let stepsLayout = [];
+  let stepsTotalHeight = 0;
+  steps.forEach((s, i)=>{
+    measCtx.font = "500 11.5px 'JetBrains Mono', monospace";
+    const descLines = wrapText(measCtx, s.desc, descWidth);
+    const workLines = stripTags(s.work).split('\n');
+    const blockH = 26 /*title*/ + descLines.length*16 + 10 + workLines.length*18 + 16 + (s.result?22:0) + 20 /*gap*/;
+    stepsLayout.push({ ...s, descLines, workLines, blockH });
+    stepsTotalHeight += blockH;
+  });
+
+  const footerH = 60;
+  const height = headerH + rows.length*rowH + sectionGap + stepsTotalHeight + footerH;
 
   const canvas = document.createElement('canvas');
-  const scale = 2; // biar tajam (retina)
+  const scale = 2;
   canvas.width = width*scale;
   canvas.height = height*scale;
   const ctx = canvas.getContext('2d');
@@ -619,7 +732,7 @@ async function downloadSummary(){
   for(let x=0;x<width;x+=32){ ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,height); ctx.stroke(); }
   for(let y=0;y<height;y+=32){ ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(width,y); ctx.stroke(); }
 
-  // outer border + corner brackets
+  // border + corner brackets
   ctx.strokeStyle = 'rgba(150,190,215,0.3)';
   ctx.lineWidth = 1.5;
   ctx.strokeRect(1,1,width-2,height-2);
@@ -647,7 +760,7 @@ async function downloadSummary(){
   ctx.lineWidth = 1;
   ctx.beginPath(); ctx.moveTo(padX, headerH-24); ctx.lineTo(width-padX, headerH-24); ctx.stroke();
 
-  // rows
+  // hasil (results table)
   let y = headerH;
   rows.forEach((r, i)=>{
     if(i % 2 === 1){
@@ -669,10 +782,70 @@ async function downloadSummary(){
     y += rowH;
   });
 
+  // section header: jalan perhitungan
+  y += 18;
+  ctx.fillStyle = '#5fd6c8';
+  ctx.font = "600 11px 'JetBrains Mono', monospace";
+  ctx.fillText('JALAN PERHITUNGAN (STEP BY STEP)', padX, y);
+  y += 14;
+  ctx.strokeStyle = 'rgba(150,190,215,0.28)';
+  ctx.beginPath(); ctx.moveTo(padX, y); ctx.lineTo(width-padX, y); ctx.stroke();
+  y += 26;
+
+  // step-by-step blocks
+  stepsLayout.forEach((s, i)=>{
+    // nomor + judul
+    ctx.fillStyle = '#ff9d5c';
+    ctx.fillRect(padX, y-14, 18, 18);
+    ctx.fillStyle = '#1a0e04';
+    ctx.font = "700 11px 'JetBrains Mono', monospace";
+    ctx.textAlign = 'center';
+    ctx.fillText(String(i+1), padX+9, y-1);
+    ctx.textAlign = 'left';
+
+    ctx.fillStyle = '#e6eef4';
+    ctx.font = "700 14px 'Space Grotesk', sans-serif";
+    ctx.fillText(s.title, padX+26, y);
+    y += 20;
+
+    // deskripsi
+    ctx.fillStyle = '#7d9ab0';
+    ctx.font = "500 11.5px 'JetBrains Mono', monospace";
+    s.descLines.forEach(line=>{
+      ctx.fillText(line, padX+32, y);
+      y += 16;
+    });
+    y += 6;
+
+    // kotak kerja (working)
+    const workBoxH = s.workLines.length*18 + 16;
+    ctx.fillStyle = '#081420';
+    ctx.strokeStyle = 'rgba(150,190,215,0.18)';
+    ctx.lineWidth = 1;
+    ctx.fillRect(padX+32, y-14, width-padX*2-32, workBoxH);
+    ctx.strokeRect(padX+32, y-14, width-padX*2-32, workBoxH);
+    ctx.fillStyle = '#c9dbe6';
+    ctx.font = "500 12px 'JetBrains Mono', monospace";
+    s.workLines.forEach(line=>{
+      ctx.fillText(line, padX+44, y+2);
+      y += 18;
+    });
+    y += 12;
+
+    // hasil step
+    if(s.result){
+      ctx.fillStyle = '#5fd6c8';
+      ctx.font = "700 12.5px 'JetBrains Mono', monospace";
+      ctx.fillText('→ ' + s.result, padX+32, y);
+      y += 22;
+    }
+    y += 20;
+  });
+
   // footer
   ctx.fillStyle = '#5a7c94';
   ctx.font = "500 10px 'JetBrains Mono', monospace";
-  ctx.fillText('DIBUAT DENGAN KALKULATOR SUBNETTING — IPv4 / VLSM TOOLKIT', padX, y + 36);
+  ctx.fillText('DIBUAT DENGAN KALKULATOR SUBNETTING — IPv4 / VLSM TOOLKIT', padX, y + 16);
 
   canvas.toBlob((blob)=>{
     const url = URL.createObjectURL(blob);
